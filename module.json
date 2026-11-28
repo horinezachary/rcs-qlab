@@ -1,0 +1,20 @@
+{
+  "id": "qlab",
+  "name": "QLab",
+  "version": "0.1.0",
+  "description": "QLab's cue list, playhead and running cues, with GO, pause and stop on the keys",
+  "icon": "assets/icon.svg",
+  "apiVersion": 1,
+  "entry": "dist/index.js",
+  "ui": "ui",
+  "configSchema": "config.schema.json",
+  "defaults": "config.defaults.json",
+  "web": {
+    "ui": "web",
+    "pages": [
+      { "id": "cues", "label": "Cues" },
+      { "id": "running", "label": "Running" },
+      { "id": "setup", "label": "Setup" }
+    ]
+  }
+}
