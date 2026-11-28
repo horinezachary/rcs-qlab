@@ -11,7 +11,8 @@
 // operator's Reconnect), because QLab starts ignoring a sender after repeated wrong passcodes.
 
 import { EventEmitter } from 'node:events';
-import { OscTcpClient, valueOf, type OscMessage, type OscValue } from '../osc/osc.js';
+import { first, type ArgLike, type OscMessage } from '../osc/osc.js';
+import { OscTcpClient } from '../osc/transport.js';
 import { colorOf, type Connection, type Cue, type CueList, type Permissions, type RunningCue, type Workspace } from '../shared.js';
 
 export const DEFAULT_PORT = 53000;
@@ -332,7 +333,7 @@ export class QLab extends EventEmitter {
   // ---- requests -------------------------------------------------------------------------------
 
   /** Sends one message and waits for QLab's reply to it. */
-  request(address: string, args: OscValue[] = [], timeoutMs = this.opts.timeoutMs ?? 5000): Promise<Reply> {
+  request(address: string, args: ArgLike[] = [], timeoutMs = this.opts.timeoutMs ?? 5000): Promise<Reply> {
     return new Promise((resolve, reject) => {
       if (!this.osc?.send(address, args)) return reject(new Error('Not connected'));
       const list = this.pending.get(address) ?? [];
@@ -364,7 +365,7 @@ export class QLab extends EventEmitter {
   private onReply(m: OscMessage): void {
     let j: any = {};
     try {
-      j = JSON.parse(str(valueOf(m.args[0])));
+      j = JSON.parse(str(first(m)));
     } catch {
       /* QLab replies are JSON; anything else is answered as empty */
     }
@@ -544,7 +545,7 @@ export class QLab extends EventEmitter {
     if (!rest.length) return this.scheduleRelist(); // the workspace changed: lists may have come or gone
     if (rest[0] === 'disconnect') return this.retry('The workspace was closed in QLab', 'connecting');
     if (rest[0] === 'cueList' && rest[2] === 'playbackPosition') {
-      const id = str(valueOf(m.args[0]));
+      const id = str(first(m));
       this.playheads.set(rest[1]!, id && id !== 'none' ? id : null);
       this.emit('change');
       return;
@@ -619,14 +620,24 @@ export class QLab extends EventEmitter {
     }
     for (const id of [...this.since.keys()]) if (!seen.has(id)) this.since.delete(id);
     running.sort((a, b) => a.since - b.since);
-    const before = JSON.stringify(this.running.map(({ readAt, ...x }) => x));
+    // Clocks run on between reads in the UIs, so only a cue starting, stopping, pausing or jumping (a loop, a
+    // seek) counts as a change; otherwise a playing cue would redraw every screen at every read.
+    const old = new Map(this.running.map((r) => [r.id, r]));
+    const changed =
+      running.length !== this.running.length ||
+      running.some((r, i) => {
+        const o = old.get(r.id);
+        if (!o || this.running[i]!.id !== r.id || o.paused !== r.paused || o.duration !== r.duration || o.name !== r.name || o.number !== r.number || o.color !== r.color) return true;
+        const expected = o.paused ? o.elapsed : o.elapsed + (r.readAt - o.readAt) / 1000;
+        return Math.abs(expected - r.elapsed) > 0.75;
+      });
     this.running = running;
-    if (JSON.stringify(running.map(({ readAt, ...x }) => x)) !== before) this.emit('change');
+    if (changed) this.emit('change');
   }
 
   // ---- commands: only on an operator action with Allow controls on ------------------------------
 
-  private async command(path: string, args: OscValue[] = []): Promise<void> {
+  private async command(path: string, args: ArgLike[] = []): Promise<void> {
     if (!this.ready) throw new Error('Not connected to QLab');
     if (!this.permissions?.control) throw new ReplyError('The passcode only allows viewing', 'denied');
     const r = await this.request(this.ws(path), args, 3000);

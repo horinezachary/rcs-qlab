@@ -1,0 +1,409 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root { --go: #2FA84F; --stop: #D7332D; --pause: #D9A21B; --head: #2FA84F; }
+      html, body { height: 100%; overflow: hidden; }
+      main { height: 100%; display: flex; flex-direction: column; padding: 14px 28px 16px; gap: 10px; box-sizing: border-box; }
+      header { display: flex; align-items: center; gap: 12px; min-height: 60px; }
+      h1 { margin: 0; font-size: 26px; font-weight: 700; white-space: nowrap; }
+      .device { font: 15px var(--rcs-mono); color: var(--rcs-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 300px; }
+      .grow { flex: 1; }
+      .standby { display: flex; flex-direction: column; justify-content: center; width: 420px; height: 60px; padding: 0 14px; border-radius: 12px; box-sizing: border-box;
+        border: 2px solid var(--head); background: color-mix(in srgb, var(--head) 12%, transparent); min-width: 0; }
+      .standby .k { font: 700 11px var(--rcs-font); letter-spacing: 0.1em; color: var(--head); }
+      .standby .v { font: 700 20px var(--rcs-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .standby .v .n { font-family: var(--rcs-mono); margin-right: 10px; }
+      .act { height: 60px; min-width: 104px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--rcs-border); font: 800 19px var(--rcs-font); letter-spacing: 0.06em; cursor: pointer;
+        background: var(--rcs-surface); color: var(--rcs-text); }
+      .act.go { min-width: 150px; font-size: 26px; background: var(--go); color: #0E1A10; border-color: transparent; }
+      .act.stop { color: var(--stop); border-color: color-mix(in srgb, var(--stop) 60%, transparent); }
+      .act.panic { background: color-mix(in srgb, var(--stop) 85%, black); color: #fff; border-color: transparent; }
+      .act.resume { color: var(--pause); border-color: var(--pause); }
+      .act:disabled { opacity: 0.35; cursor: default; }
+      .lists { display: flex; gap: 6px; overflow: hidden; }
+      .lists button { height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-surface); color: var(--rcs-text); font: 600 15px var(--rcs-font);
+        cursor: pointer; white-space: nowrap; }
+      .lists button[aria-pressed=true] { border-color: var(--rcs-accent); color: var(--rcs-accent); }
+      .lists .cart { font: 11px var(--rcs-mono); color: var(--rcs-muted); margin-left: 6px; }
+      .cap { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: var(--rcs-muted); white-space: nowrap; }
+      .note { margin: 0; color: var(--rcs-muted); font-size: 14px; }
+      .bar { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+      .bar .head { height: 40px; min-width: 56px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-surface); color: var(--rcs-text); font: 700 18px var(--rcs-font); cursor: pointer; }
+      .bar .head:disabled { opacity: 0.35; }
+      .bar .to { height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--head); color: var(--head); background: transparent; font: 700 15px var(--rcs-font); cursor: pointer; white-space: nowrap; }
+      .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; }
+      .empty p { margin: 0; color: var(--rcs-muted); font-size: 17px; max-width: 760px; line-height: 1.5; }
+
+      #view-cues { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 440px; gap: 20px; }
+      .listcol { min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+      .cuelist { position: relative; flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--rcs-border); border-radius: 12px; background: var(--rcs-surface); }
+      .cue { display: grid; grid-template-columns: 6px 30px 76px 1fr 110px 86px 110px; align-items: center; height: 44px; border-bottom: 1px solid var(--rcs-border); cursor: pointer; font-size: 17px; }
+      .cue:last-child { border-bottom: 0; }
+      .cue .c { align-self: stretch; }
+      .cue .ph { text-align: center; color: var(--head); font-size: 16px; }
+      .cue .n { font-family: var(--rcs-mono); font-weight: 600; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cue .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-right: 10px; }
+      .cue .t { font-size: 13px; color: var(--rcs-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cue .d { font: 14px var(--rcs-mono); color: var(--rcs-muted); text-align: right; padding-right: 10px; }
+      .cue .st { font: 700 13px var(--rcs-mono); text-align: right; padding-right: 12px; white-space: nowrap; }
+      .cue.head { background: color-mix(in srgb, var(--head) 18%, var(--rcs-surface)); }
+      .cue.head .n, .cue.head .nm { font-weight: 700; }
+      .cue.sel { outline: 2px solid var(--rcs-accent); outline-offset: -2px; }
+      .cue.is-run .st { color: var(--go); } .cue.is-paused .st { color: var(--pause); }
+      .cue.dis { opacity: 0.45; }
+      .cue .flag { color: var(--rcs-warn); margin-left: 6px; font-size: 13px; }
+      .cue .broken { color: var(--rcs-error); margin-left: 6px; font-size: 13px; }
+      .cue .cont { color: var(--rcs-muted); margin-left: 6px; font-size: 12px; }
+      .runcol { min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+      .runs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+      .run { border: 1px solid var(--rcs-border); border-left: 6px solid var(--c, var(--go)); border-radius: 10px; background: var(--rcs-surface); padding: 6px 12px; display: grid;
+        grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+      .run .nm { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .run .nm .n { font-family: var(--rcs-mono); margin-right: 8px; }
+      .run .left { font: 700 22px var(--rcs-mono); grid-row: span 2; }
+      .run.paused .left { color: var(--pause); font-size: 16px; }
+      .bar2 { height: 4px; border-radius: 2px; background: var(--rcs-border); overflow: hidden; }
+      .bar2 i { display: block; height: 100%; background: var(--c, var(--go)); width: 0; }
+
+      #view-running { flex: 1; min-height: 0; overflow-y: auto; }
+      .bigs { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+      .big { border: 1px solid var(--rcs-border); border-top: 6px solid var(--c, var(--go)); border-radius: 14px; background: var(--rcs-surface); padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; }
+      .big .top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+      .big .n { font: 700 20px var(--rcs-mono); }
+      .big .nm { font: 700 20px var(--rcs-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+      .big .t { font-size: 13px; color: var(--rcs-muted); margin-left: auto; white-space: nowrap; }
+      .big .left { font: 700 64px var(--rcs-mono); line-height: 1.05; letter-spacing: -0.02em; }
+      .big.paused .left { color: var(--pause); }
+      .big .sub { font: 14px var(--rcs-mono); color: var(--rcs-muted); }
+      .big .bar2 { height: 8px; border-radius: 4px; }
+
+      .setup { flex: 1; display: grid; grid-template-columns: 340px 360px 1fr; gap: 32px; align-items: start; overflow-y: auto; min-height: 0; }
+      .setup .col { display: flex; flex-direction: column; gap: 12px; }
+      .toggle { display: flex; align-items: center; gap: 14px; font-size: 17px; }
+      .pair2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .wss { display: flex; flex-direction: column; gap: 6px; }
+      .wss button { min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-surface); color: var(--rcs-text); font: 600 16px var(--rcs-font);
+        cursor: pointer; text-align: left; }
+      .wss button[aria-pressed=true] { border-color: var(--rcs-accent); color: var(--rcs-accent); }
+      dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 15px; }
+      dt { color: var(--rcs-muted); } dd { margin: 0; font-family: var(--rcs-mono); }
+
+      /* A taller screen (fullPanel, 1824×1080): bigger rows and big running cards beside the list. */
+      @media (min-height: 700px) {
+        .cue { height: 56px; font-size: 19px; }
+        #view-cues { grid-template-columns: 1fr 560px; }
+        .run .left { font-size: 30px; }
+        .run { padding: 10px 14px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>QLab</h1>
+        <span class="device" id="device"></span>
+        <rcs-status id="status" connection="disconnected"></rcs-status>
+        <div class="grow"></div>
+        <div class="standby" id="standby" hidden><span class="k">STANDING BY</span><span class="v" id="standbyName"></span></div>
+        <button class="act go" id="go" hidden>GO</button>
+        <button class="act" id="pause" hidden>PAUSE</button>
+        <button class="act stop" id="stop" hidden>STOP</button>
+        <button class="act panic" id="panic" hidden>PANIC</button>
+      </header>
+
+      <div class="empty" id="offline" hidden>
+        <p id="offlineText"></p>
+        <rcs-button id="toSetup" variant="primary">Open Setup</rcs-button>
+      </div>
+
+      <section id="view-cues">
+        <div class="listcol">
+          <div class="bar">
+            <div class="lists" id="lists"></div>
+            <div class="grow"></div>
+            <span class="note" id="listNote"></span>
+            <button class="to" id="standbyTo" hidden></button>
+            <button class="head" id="up" aria-label="Playhead up">▲</button>
+            <button class="head" id="down" aria-label="Playhead down">▼</button>
+          </div>
+          <div class="cuelist" id="cuelist"></div>
+        </div>
+        <div class="runcol">
+          <div class="bar"><span class="cap" id="runCap">RUNNING</span></div>
+          <div class="runs" id="runs"></div>
+        </div>
+      </section>
+
+      <section id="view-running" hidden>
+        <div class="bigs" id="bigs"></div>
+      </section>
+
+      <section id="view-setup" class="setup" hidden>
+        <div class="col">
+          <rcs-field id="address" label="QLab Mac address" kind="ip" placeholder="192.168.0.50"></rcs-field>
+          <div class="pair2">
+            <rcs-field id="port" label="Port" kind="number"></rcs-field>
+            <rcs-field id="passcode" label="OSC passcode" kind="pin"></rcs-field>
+          </div>
+          <p class="note" id="pcNote"></p>
+          <rcs-button id="reconnect" size="small">Reconnect</rcs-button>
+        </div>
+        <div class="col">
+          <label class="toggle"><rcs-toggle id="allow" label="Allow controls"></rcs-toggle>Allow controls</label>
+          <p class="note">Off: the module only reads. On: playhead, PAUSE and RESUME on one press, STOP on a second press, PANIC on a hold. The screens ask before GO, STOP and PANIC.</p>
+          <label class="toggle"><rcs-toggle id="goKeys" label="GO on keys"></rcs-toggle>GO on keys</label>
+          <p class="note">On: the Stream Deck GO key fires the standing-by cue on one press. Needs Allow controls too.</p>
+        </div>
+        <div class="col">
+          <span class="cap">WORKSPACE</span>
+          <div class="wss" id="wss"></div>
+          <dl id="info"></dl>
+        </div>
+      </section>
+    </main>
+
+    <rcs-dialog id="confirm">
+      <span id="confirmText"></span>
+      <div slot="buttons">
+        <rcs-button id="no">Cancel</rcs-button>
+        <rcs-button id="yes" variant="danger">OK</rcs-button>
+      </div>
+    </rcs-dialog>
+
+    <script type="module">
+      const $ = (id) => document.getElementById(id);
+      let s = null;
+      let got = 0; // when the snapshot came, for counting down between snapshots
+      let cues = { listId: '', arr: [] };
+      let selected = null; // the row tapped: this panel's own choice
+      let lastHead = null;
+      let shownView = null; // the view last drawn: coming back to Cues scrolls to the standing-by cue again
+
+      function el(tag, attrs = {}, text) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (v === true) e.setAttribute(k, '');
+          else if (v !== false && v != null) e.setAttribute(k, String(v));
+        }
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      const clock = (sec) => {
+        const t = Math.max(0, Math.floor(sec));
+        const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), r = String(t % 60).padStart(2, '0');
+        return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+      };
+      const dur = (d) => (d > 0 ? clock(d) + (d < 10 ? '.' + String(Math.round((d % 1) * 10)) : '') : '');
+      const elapsed = (r) => (r.paused ? r.elapsed : r.elapsed + (Date.now() - got) / 1000);
+      const left = (r) => (r.paused ? 'PAUSED' : r.duration > 0 ? '-' + clock(r.duration - elapsed(r)) : '▶ ' + clock(elapsed(r)));
+      const pct = (r) => (r.duration > 0 ? Math.min(100, (100 * elapsed(r)) / r.duration) : 0);
+      const can = () => s?.ready && s.config.allowControls && s.canControl;
+      const cart = () => (s?.cueLists.find((l) => l.id === s.listId)?.type ?? '').toLowerCase() === 'cart';
+      const label = (c) => (c ? [c.number, c.name].filter(Boolean).join('  ') : '—');
+
+      let onYes = null;
+      function ask(text, yes, fn) {
+        $('confirmText').textContent = text;
+        $('yes').textContent = yes;
+        onYes = fn;
+        $('confirm').show();
+      }
+      $('no').onclick = () => $('confirm').close();
+      $('yes').onclick = () => { $('confirm').close(); onYes?.(); };
+
+      function drawHeader() {
+        const live = s.ready;
+        $('device').textContent = live ? `${s.workspace?.name ?? ''} · ${s.config.address}` : s.config.address;
+        $('status').setAttribute('connection', s.connection);
+        $('status').textContent = live ? (s.canControl ? '' : 'View only') : '';
+        for (const id of ['standby', 'go', 'pause', 'stop', 'panic']) $(id).hidden = !live;
+        $('standbyName').replaceChildren();
+        if (cart()) $('standbyName').textContent = 'Cart: no playhead';
+        else if (s.standby) $('standbyName').append(el('span', { class: 'n' }, s.standby.number), s.standby.name);
+        else $('standbyName').textContent = '—';
+        const ok = can();
+        $('go').disabled = !ok || !s.standby || cart();
+        const playing = s.running.some((r) => !r.paused);
+        const paused = !playing && s.running.some((r) => r.paused);
+        $('pause').textContent = paused ? 'RESUME' : 'PAUSE';
+        $('pause').classList.toggle('resume', paused);
+        $('pause').disabled = !ok || !s.running.length;
+        $('stop').disabled = $('panic').disabled = !ok;
+      }
+
+      function drawLists() {
+        $('lists').replaceChildren(
+          ...s.cueLists.map((l) => {
+            const b = el('button', { 'aria-pressed': String(l.id === s.listId) }, l.name);
+            if (l.type.toLowerCase() === 'cart') b.append(el('span', { class: 'cart' }, 'CART'));
+            b.onclick = () => rcs.send({ type: 'list', id: l.id });
+            return b;
+          })
+        );
+      }
+
+      function cueRow(t, runningById) {
+        const [id, number, name, type, color, d, depth, flags] = t;
+        const r = runningById.get(id);
+        const cls = ['cue'];
+        if (id === s.playhead) cls.push('head');
+        if (id === selected) cls.push('sel');
+        if (r) cls.push(r.paused ? 'is-paused' : 'is-run');
+        if (flags & 1) cls.push('dis');
+        const row = el('div', { class: cls.join(' '), 'data-id': id });
+        row.append(el('span', { class: 'c', style: color ? `background:${color}` : '' }), el('span', { class: 'ph' }, id === s.playhead ? '▶' : ''), el('span', { class: 'n' }, number));
+        const nm = el('span', { class: 'nm', style: depth ? `padding-left:${depth * 22}px` : '' }, name);
+        if (flags & 2) nm.append(el('span', { class: 'flag' }, '⚑'));
+        if (flags & 4) nm.append(el('span', { class: 'broken' }, '✕ broken'));
+        if (flags & 8) nm.append(el('span', { class: 'cont' }, '↓ continue'));
+        if (flags & 16) nm.append(el('span', { class: 'cont' }, '↓ follow'));
+        row.append(nm, el('span', { class: 't' }, type), el('span', { class: 'd' }, dur(d)), el('span', { class: 'st', 'data-run': r ? id : null }, r ? left(r) : ''));
+        row.onclick = () => {
+          selected = selected === id ? null : id;
+          drawCues(false);
+        };
+        return row;
+      }
+
+      function drawCues(follow = true) {
+        drawLists();
+        const list = cues.listId === s.listId ? cues.arr.filter(Boolean) : [];
+        const runningById = new Map(s.running.map((r) => [r.id, r]));
+        const box = $('cuelist');
+        const top = box.scrollTop;
+        box.replaceChildren(...list.map((t) => cueRow(t, runningById)));
+        if (!list.length) box.append(el('p', { class: 'note', style: 'padding:16px' }, s.loading ? 'Reading cues…' : 'This cue list is empty.'));
+        $('listNote').textContent = s.loading ? 'reading…' : `${s.cueCount} cue${s.cueCount === 1 ? '' : 's'}${s.truncated ? ' (first ' + s.cueCount + ' shown)' : ''}`;
+        // Keep the standing-by cue in view, second row from the top, when it moves.
+        if (follow && (s.playhead !== lastHead || shownView !== 'cues')) {
+          const row = box.querySelector(`[data-id="${CSS.escape(s.playhead ?? '')}"]`);
+          if (row) box.scrollTop = Math.max(0, row.offsetTop - row.offsetHeight);
+          lastHead = s.playhead;
+        } else box.scrollTop = top;
+        const ok = can() && !cart();
+        $('up').disabled = $('down').disabled = !ok;
+        $('up').hidden = $('down').hidden = cart();
+        const sel = list.find((t) => t[0] === selected);
+        $('standbyTo').hidden = !sel || !ok || selected === s.playhead || sel[6] > 0;
+        if (sel) $('standbyTo').textContent = `Standby ${sel[1] || sel[2]} ▸`;
+        drawRuns();
+      }
+
+      function drawRuns() {
+        $('runCap').textContent = s.running.length ? `RUNNING · ${s.running.length}` : 'RUNNING';
+        $('runs').replaceChildren(
+          ...s.running.map((r) => {
+            const box = el('div', { class: 'run' + (r.paused ? ' paused' : ''), style: r.color ? `--c:${r.color}` : '' });
+            const nm = el('span', { class: 'nm' });
+            nm.append(el('span', { class: 'n' }, r.number), r.name);
+            const bar = el('div', { class: 'bar2' });
+            bar.append(el('i', { 'data-pct': r.id, style: `width:${pct(r)}%` }));
+            box.append(nm, el('span', { class: 'left', 'data-run': r.id }, left(r)), bar);
+            return box;
+          })
+        );
+        if (!s.running.length) $('runs').append(el('p', { class: 'note' }, 'Nothing is running.'));
+      }
+
+      function drawRunning() {
+        $('bigs').replaceChildren(
+          ...s.running.map((r) => {
+            const box = el('div', { class: 'big' + (r.paused ? ' paused' : ''), style: r.color ? `--c:${r.color}` : '' });
+            const top = el('div', { class: 'top' });
+            top.append(el('span', { class: 'n' }, r.number), el('span', { class: 'nm' }, r.name), el('span', { class: 't' }, r.type));
+            const bar = el('div', { class: 'bar2' });
+            bar.append(el('i', { 'data-pct': r.id, style: `width:${pct(r)}%` }));
+            box.append(top, el('span', { class: 'left', 'data-run': r.id }, left(r)), bar, el('span', { class: 'sub' }, r.duration > 0 ? `${clock(r.duration)} long` : 'no set length'));
+            return box;
+          })
+        );
+        if (!s.running.length) $('bigs').append(el('p', { class: 'note' }, 'Nothing is running.'));
+      }
+
+      function drawSetup() {
+        if (!$('address').matches('[editing]')) $('address').value = s.config.address;
+        if (!$('port').matches('[editing]')) $('port').value = String(s.config.port);
+        $('pcNote').textContent = s.blocked === 'badpass' ? 'QLab refused the passcode. Type the right one.' : s.blocked === 'needpass' ? 'This workspace needs its OSC passcode.' : s.passcodeSet ? 'A passcode is saved.' : 'No passcode saved. QLab 5 workspaces usually have one (Workspace Settings › Network).';
+        $('allow').checked = s.config.allowControls;
+        $('goKeys').checked = s.config.goOnKeys;
+        const wss = s.workspaces.length ? s.workspaces : s.config.workspaceName ? [{ id: s.config.workspaceId, name: s.config.workspaceName }] : [];
+        $('wss').replaceChildren(
+          ...wss.map((w) => {
+            const b = el('button', { 'aria-pressed': String(w.id === (s.workspace?.id ?? s.config.workspaceId)) }, w.name);
+            b.onclick = () => rcs.send({ type: 'workspace', id: w.id, name: w.name });
+            return b;
+          })
+        );
+        if (!wss.length) $('wss').append(el('p', { class: 'note' }, 'Workspaces open in QLab show here once it answers.'));
+        const p = s.permissions;
+        const rows = [
+          ['Status', s.ready ? 'Connected' : s.statusText || s.connection],
+          ['QLab', s.version || '—'],
+          ['Passcode allows', p ? ['view', 'edit', 'control'].filter((k) => p[k]).join(', ') || '—' : '—'],
+          ['Cue lists', s.ready ? String(s.cueLists.length) : '—']
+        ];
+        $('info').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+      }
+
+      function draw() {
+        if (!s) return;
+        const view = s.view;
+        const showOffline = !s.ready && view !== 'setup';
+        $('offline').hidden = !showOffline;
+        if (showOffline) {
+          $('offlineText').textContent = s.config.address ? s.statusText || 'Connecting…' : 'No QLab Mac set. Type its IP address in Setup.';
+          $('toSetup').hidden = !!s.config.address && !s.blocked;
+        }
+        for (const v of ['cues', 'running', 'setup']) $('view-' + v).hidden = view !== v || (showOffline && v !== 'setup');
+        drawHeader();
+        if (showOffline) return;
+        if (view === 'cues') drawCues();
+        if (view === 'running') drawRunning();
+        if (view === 'setup') drawSetup();
+        shownView = view;
+      }
+
+      // Count down between snapshots: only the time texts and bars change.
+      setInterval(() => {
+        if (!s) return;
+        const byId = new Map(s.running.map((r) => [r.id, r]));
+        for (const n of document.querySelectorAll('[data-run]')) { const r = byId.get(n.dataset.run); if (r) n.textContent = left(r); }
+        for (const n of document.querySelectorAll('[data-pct]')) { const r = byId.get(n.dataset.pct); if (r) n.style.width = pct(r) + '%'; }
+      }, 200);
+
+      const sbText = () => (s.standby ? label(s.standby) : 'the standing-by cue');
+      $('go').onclick = () => ask(`GO ${sbText()}?`, 'GO', () => rcs.send({ type: 'go' }));
+      $('stop').onclick = () => ask('Stop every running cue now?', 'STOP', () => rcs.send({ type: 'stop' }));
+      $('panic').onclick = () => ask('Panic: fade out every cue, then stop?', 'PANIC', () => rcs.send({ type: 'panic' }));
+      $('pause').onclick = () => rcs.send({ type: $('pause').textContent === 'RESUME' ? 'resume' : 'pause' });
+      $('up').onclick = () => rcs.send({ type: 'playhead', dir: 'previous' });
+      $('down').onclick = () => rcs.send({ type: 'playhead', dir: 'next' });
+      $('standbyTo').onclick = () => { rcs.send({ type: 'playhead', id: selected }); selected = null; };
+      $('toSetup').onclick = () => rcs.send({ type: 'view', view: 'setup' });
+      $('reconnect').onclick = () => rcs.send({ type: 'reconnect' });
+      $('address').addEventListener('change', (e) => rcs.send({ type: 'config', config: { address: e.detail } }));
+      $('port').addEventListener('change', (e) => rcs.send({ type: 'config', config: { port: Number(e.detail) } }));
+      $('passcode').addEventListener('change', (e) => { if (e.detail) rcs.send({ type: 'passcode', passcode: e.detail }); $('passcode').value = ''; });
+      $('allow').addEventListener('change', (e) => rcs.send({ type: 'config', config: { allowControls: e.detail } }));
+      $('goKeys').addEventListener('change', (e) => rcs.send({ type: 'config', config: { goOnKeys: e.detail } }));
+
+      await rcs.ready();
+      rcs.on('message', (m) => {
+        if (m?.type === 'cues') {
+          if (m.listId !== cues.listId) cues = { listId: m.listId, arr: [] };
+          cues.arr.length = m.total;
+          m.cues.forEach((t, i) => (cues.arr[m.offset + i] = t));
+          if (s && s.view === 'cues' && s.ready) drawCues();
+          return;
+        }
+        if (m?.type !== 'snapshot') return;
+        s = m;
+        got = Date.now();
+        draw();
+      });
+      rcs.send({ type: 'hello' });
+    </script>
+  </body>
+</html>

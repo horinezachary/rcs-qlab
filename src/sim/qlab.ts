@@ -10,7 +10,7 @@
 
 import { createServer as createHttp, type Server as HttpServer } from 'node:http';
 import { createServer, type Server, type Socket } from 'node:net';
-import { decode, encode, slipFramer, slipEncode, valueOf, type OscMessage, type OscValue } from '../osc/osc.js';
+import { SlipDecoder, decode, encodeMessage, first, messages, slipEncode, type ArgLike, type OscMessage } from '../osc/osc.js';
 import type { Permissions } from '../shared.js';
 
 export interface SimCue {
@@ -53,7 +53,6 @@ export interface SimWorkspace {
 
 interface Client {
   socket: Socket;
-  push(chunk: Buffer): Buffer[];
   connected: Map<string, Permissions>;
   updates: Set<string>;
   wrong: number;
@@ -248,26 +247,24 @@ export class SimQLab {
   }
 
   private accept(socket: Socket): void {
-    const framer = slipFramer();
-    const c: Client = { socket, push: framer.push, connected: new Map(), updates: new Set(), wrong: 0, ignored: false };
-    this.clients.add(c);
-    socket.on('data', (chunk) => {
-      for (const p of c.push(chunk)) {
-        let ms: OscMessage[] = [];
-        try {
-          ms = decode(p);
-        } catch {
-          continue;
-        }
-        for (const m of ms) this.handle(c, m);
+    const c: Client = { socket, connected: new Map(), updates: new Set(), wrong: 0, ignored: false };
+    const framer = new SlipDecoder((p) => {
+      let ms: OscMessage[] = [];
+      try {
+        ms = messages(decode(p));
+      } catch {
+        return;
       }
+      for (const m of ms) this.handle(c, m);
     });
+    this.clients.add(c);
+    socket.on('data', (chunk) => framer.push(chunk));
     socket.on('error', () => {});
     socket.on('close', () => this.clients.delete(c));
   }
 
-  private send(c: Client, address: string, args: OscValue[] = []): void {
-    if (!c.socket.destroyed) c.socket.write(slipEncode(encode(address, args)));
+  private send(c: Client, address: string, args: ArgLike[] = []): void {
+    if (!c.socket.destroyed) c.socket.write(slipEncode(encodeMessage(address, args)));
   }
 
   private reply(c: Client, address: string, status: string, data?: unknown, wsId?: string): void {
@@ -277,7 +274,7 @@ export class SimQLab {
     this.send(c, '/reply' + address, [JSON.stringify(body)]);
   }
 
-  private push(ws: SimWorkspace, path: string, args: OscValue[] = []): void {
+  private push(ws: SimWorkspace, path: string, args: ArgLike[] = []): void {
     for (const c of this.clients) if (c.updates.has(ws.id) && !c.ignored) this.send(c, `/update/workspace/${ws.id}${path}`, args);
   }
 
@@ -301,7 +298,7 @@ export class SimQLab {
     const path = match ? match[2]! : a;
     if (!ws) return this.reply(c, a, 'error');
     if (path === '/connect') {
-      const code = str(valueOf(m.args[0]));
+      const code = str(first(m));
       if (!ws.passcodes.size) {
         c.connected.set(ws.id, ALL);
         return this.reply(c, a, 'ok', 'ok:view|edit|control', ws.id);
@@ -323,7 +320,7 @@ export class SimQLab {
     if (!perms?.view) return this.reply(c, a, 'denied', undefined, ws.id);
     if (path === '/thump') return this.reply(c, a, 'ok', 'thump', ws.id);
     if (path === '/updates') {
-      if (Number(valueOf(m.args[0]) ?? 1)) c.updates.add(ws.id);
+      if (Number(first(m) ?? 1)) c.updates.add(ws.id);
       else c.updates.delete(ws.id);
       return this.reply(c, a, 'ok', undefined, ws.id);
     }
@@ -341,7 +338,7 @@ export class SimQLab {
     const verb = (cueMatch ? cueMatch[2]! : path).slice(1);
     const isCommand = COMMANDS.has(verb) || verb.startsWith('playhead/') || (verb === 'playheadID' && m.args.length > 0);
     if (isCommand) {
-      this.commands.push({ address: a, args: m.args.map(valueOf) });
+      this.commands.push({ address: a, args: m.args.map((a) => a.value) });
       if (!perms.control) return this.reply(c, a, 'denied', undefined, ws.id);
     }
     if (cueMatch) return this.cueMethod(c, ws, a, cueMatch[1]!, verb, m);
@@ -384,7 +381,7 @@ export class SimQLab {
       case 'valuesForKeys': {
         let keys: string[] = [];
         try {
-          keys = JSON.parse(str(valueOf(m.args[0])));
+          keys = JSON.parse(str(first(m)));
         } catch {
           return this.reply(c, a, 'error', undefined, ws.id);
         }
@@ -395,7 +392,7 @@ export class SimQLab {
       case 'playheadId':
         if (!list) return this.reply(c, a, 'error', undefined, ws.id);
         if (m.args.length) {
-          const want = str(valueOf(m.args[0]));
+          const want = str(first(m));
           if (list.cues.some((x) => x.id === want)) this.setPlayhead(ws, list, want);
           return this.reply(c, a, 'ok', undefined, ws.id);
         }

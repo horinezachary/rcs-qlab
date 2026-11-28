@@ -1,90 +1,80 @@
-// A small OSC 1.0 reader and writer with the two TCP framings and UDP, and no dependencies.
-//
-// Written for the QLab module and kept free of anything QLab-specific so the other OSC modules (X32 / X Air,
-// WING, ZoomOSC) can copy this one file. It covers what show equipment uses: int32 (i), float32 (f),
-// string (s), blob (b), int64 (h), float64 (d), true/false/nil/impulse (T F N I), and bundles on the way in.
-//
-// TCP framing: OSC 1.1 (QLab 3 and later, ZoomOSC) sends SLIP-framed packets; OSC 1.0 over TCP sends each
-// packet after a 4-byte big-endian length. UDP sends one packet per datagram (X32, WING).
-
-import { EventEmitter } from 'node:events';
-import { createSocket, type Socket as UdpSocket } from 'node:dgram';
-import { connect as tcpConnect, type Socket } from 'node:net';
+// A small OSC 1.0 reader and writer with no dependencies: messages and bundles, the argument types
+// the audio desks use (i f s b, plus h d T F N I on read), and the two ways OSC travels over TCP
+// (SLIP, as in OSC 1.1, and a 4-byte length in front, as in OSC 1.0). Kept to one file so other
+// modules that speak OSC (WING, QLab, ZoomOSC) can copy it as it is.
 
 export type OscArg =
   | { type: 'i'; value: number }
   | { type: 'f'; value: number }
-  | { type: 'd'; value: number }
-  | { type: 'h'; value: bigint }
   | { type: 's'; value: string }
-  | { type: 'b'; value: Buffer }
-  | { type: 'T' | 'F' | 'N' | 'I'; value?: undefined };
+  | { type: 'b'; value: Uint8Array }
+  | { type: 'h'; value: bigint }
+  | { type: 'd'; value: number }
+  | { type: 'T' | 'F' | 'N' | 'I'; value: boolean | null };
 
 export interface OscMessage {
   address: string;
   args: OscArg[];
 }
 
-/** Plain values become typed arguments: whole numbers int32, other numbers float32, booleans T/F. */
-export type OscValue = OscArg | string | number | boolean | Buffer | null;
-
-export function arg(v: OscValue): OscArg {
-  if (v === null) return { type: 'N' };
-  if (typeof v === 'string') return { type: 's', value: v };
-  if (typeof v === 'boolean') return { type: v ? 'T' : 'F' };
-  if (typeof v === 'number') return Number.isInteger(v) && v >= -0x80000000 && v <= 0x7fffffff ? { type: 'i', value: v } : { type: 'f', value: v };
-  if (Buffer.isBuffer(v)) return { type: 'b', value: v };
-  return v;
+export interface OscBundle {
+  /** The OSC timetag as a 64-bit number; 1n means "now". */
+  timetag: bigint;
+  elements: (OscMessage | OscBundle)[];
 }
 
-/** An argument as a plain JavaScript value. */
-export function valueOf(a: OscArg | undefined): string | number | boolean | bigint | Buffer | null | undefined {
-  if (!a) return undefined;
-  if (a.type === 'T') return true;
-  if (a.type === 'F') return false;
-  if (a.type === 'N' || a.type === 'I') return null;
-  return a.value;
-}
+export class OscError extends Error {}
 
-// ---- encoding ----------------------------------------------------------------------------------
+const enc = new TextEncoder();
+const dec = new TextDecoder();
 
-function pad4(n: number): number {
-  return (n + 3) & ~3;
-}
+const pad4 = (n: number) => (n + 3) & ~3;
 
-function oscString(s: string): Buffer {
-  const raw = Buffer.from(s, 'utf8');
-  const out = Buffer.alloc(pad4(raw.length + 1));
-  raw.copy(out);
+function oscString(s: string): Uint8Array {
+  const bytes = enc.encode(s);
+  const out = new Uint8Array(pad4(bytes.length + 1)); // at least one NUL, then to a multiple of 4
+  out.set(bytes);
   return out;
 }
 
-export function encode(address: string, args: OscValue[] = []): Buffer {
-  const typed = args.map(arg);
-  const parts: Buffer[] = [oscString(address), oscString(',' + typed.map((a) => a.type).join(''))];
-  for (const a of typed) {
+/** Shorthands: a JS number is an int when whole, else a float; use {type:'f'} to force a float. */
+export type ArgLike = OscArg | number | string | boolean | Uint8Array;
+
+export function arg(v: ArgLike): OscArg {
+  if (typeof v === 'object' && !(v instanceof Uint8Array)) return v;
+  if (typeof v === 'string') return { type: 's', value: v };
+  if (typeof v === 'boolean') return { type: v ? 'T' : 'F', value: v };
+  if (v instanceof Uint8Array) return { type: 'b', value: v };
+  return Number.isInteger(v) ? { type: 'i', value: v } : { type: 'f', value: v };
+}
+
+export function encodeMessage(address: string, args: ArgLike[] = []): Uint8Array {
+  if (!address.startsWith('/')) throw new OscError(`OSC address must start with /: ${address}`);
+  const list = args.map(arg);
+  const parts: Uint8Array[] = [oscString(address), oscString(',' + list.map((a) => a.type).join(''))];
+  for (const a of list) {
     switch (a.type) {
       case 'i': {
-        const b = Buffer.alloc(4);
-        b.writeInt32BE(a.value);
+        const b = new Uint8Array(4);
+        new DataView(b.buffer).setInt32(0, a.value | 0);
         parts.push(b);
         break;
       }
       case 'f': {
-        const b = Buffer.alloc(4);
-        b.writeFloatBE(a.value);
+        const b = new Uint8Array(4);
+        new DataView(b.buffer).setFloat32(0, a.value);
         parts.push(b);
         break;
       }
       case 'd': {
-        const b = Buffer.alloc(8);
-        b.writeDoubleBE(a.value);
+        const b = new Uint8Array(8);
+        new DataView(b.buffer).setFloat64(0, a.value);
         parts.push(b);
         break;
       }
       case 'h': {
-        const b = Buffer.alloc(8);
-        b.writeBigInt64BE(a.value);
+        const b = new Uint8Array(8);
+        new DataView(b.buffer).setBigInt64(0, a.value);
         parts.push(b);
         break;
       }
@@ -92,304 +82,243 @@ export function encode(address: string, args: OscValue[] = []): Buffer {
         parts.push(oscString(a.value));
         break;
       case 'b': {
-        const len = Buffer.alloc(4);
-        len.writeInt32BE(a.value.length);
-        const body = Buffer.alloc(pad4(a.value.length));
-        a.value.copy(body);
-        parts.push(len, body);
+        const b = new Uint8Array(4 + pad4(a.value.length));
+        new DataView(b.buffer).setInt32(0, a.value.length);
+        b.set(a.value, 4);
+        parts.push(b);
         break;
       }
+      default:
+        break; // T F N I carry no data
     }
   }
-  return Buffer.concat(parts);
+  return concat(parts);
 }
 
-// ---- decoding ----------------------------------------------------------------------------------
-
-export class OscError extends Error {}
-
-function readString(buf: Buffer, at: number): [string, number] {
-  const end = buf.indexOf(0, at);
-  if (end < 0) throw new OscError('OSC string has no end');
-  return [buf.toString('utf8', at, end), pad4(end + 1)];
-}
-
-/** One packet: a message, or every message of a bundle (and of bundles inside it), in order. */
-export function decode(buf: Buffer): OscMessage[] {
-  if (buf.length >= 8 && buf.toString('latin1', 0, 8) === '#bundle\0') {
-    const out: OscMessage[] = [];
-    let at = 16; // "#bundle\0" and the 8-byte time tag
-    while (at + 4 <= buf.length) {
-      const size = buf.readInt32BE(at);
-      at += 4;
-      if (size < 0 || at + size > buf.length) throw new OscError('OSC bundle element runs past the end');
-      out.push(...decode(buf.subarray(at, at + size)));
-      at += size;
-    }
-    return out;
+export function encodeBundle(b: OscBundle): Uint8Array {
+  const head = new Uint8Array(16);
+  head.set(oscString('#bundle'));
+  new DataView(head.buffer).setBigUint64(8, b.timetag);
+  const parts: Uint8Array[] = [head];
+  for (const e of b.elements) {
+    const body = 'address' in e ? encodeMessage(e.address, e.args) : encodeBundle(e);
+    const size = new Uint8Array(4);
+    new DataView(size.buffer).setInt32(0, body.length);
+    parts.push(size, body);
   }
-  let [address, at] = readString(buf, 0);
+  return concat(parts);
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+class Reader {
+  private view: DataView;
+  pos = 0;
+  constructor(private buf: Uint8Array) {
+    this.view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  need(n: number): void {
+    if (this.pos + n > this.buf.length) throw new OscError('OSC packet is cut short');
+  }
+  string(): string {
+    const end = this.buf.indexOf(0, this.pos);
+    if (end < 0) throw new OscError('OSC string has no end');
+    const s = dec.decode(this.buf.subarray(this.pos, end));
+    this.pos = pad4(end + 1);
+    if (this.pos > this.buf.length) this.pos = this.buf.length; // some senders leave off the last padding
+    return s;
+  }
+  int32(): number {
+    this.need(4);
+    const v = this.view.getInt32(this.pos);
+    this.pos += 4;
+    return v;
+  }
+  float32(): number {
+    this.need(4);
+    const v = this.view.getFloat32(this.pos);
+    this.pos += 4;
+    return v;
+  }
+  bytes(n: number): Uint8Array {
+    this.need(n);
+    const b = this.buf.slice(this.pos, this.pos + n);
+    this.pos += pad4(n);
+    return b;
+  }
+  int64(): bigint {
+    this.need(8);
+    const v = this.view.getBigInt64(this.pos);
+    this.pos += 8;
+    return v;
+  }
+  float64(): number {
+    this.need(8);
+    const v = this.view.getFloat64(this.pos);
+    this.pos += 8;
+    return v;
+  }
+}
+
+/** Reads one packet: a message or a bundle. Throws OscError on anything malformed. */
+export function decode(buf: Uint8Array): OscMessage | OscBundle {
+  if (buf.length >= 8 && buf[0] === 0x23 && dec.decode(buf.subarray(0, 8)) === '#bundle\0') return decodeBundle(buf);
+  return decodeMessage(buf);
+}
+
+export function decodeMessage(buf: Uint8Array): OscMessage {
+  const r = new Reader(buf);
+  const address = r.string();
   if (!address.startsWith('/')) throw new OscError('Not an OSC message');
-  const args: OscArg[] = [];
-  if (at >= buf.length) return [{ address, args }]; // very old senders leave out the type tags
-  let tags: string;
-  [tags, at] = readString(buf, at);
+  if (r.pos >= buf.length) return { address, args: [] }; // OSC 1.0 allows a message with no type tags
+  const tags = r.string();
   if (!tags.startsWith(',')) throw new OscError('OSC type tags missing');
-  const need = (n: number) => {
-    if (at + n > buf.length) throw new OscError('OSC argument runs past the end');
-  };
+  const args: OscArg[] = [];
   for (const t of tags.slice(1)) {
     switch (t) {
       case 'i':
-        need(4);
-        args.push({ type: 'i', value: buf.readInt32BE(at) });
-        at += 4;
+        args.push({ type: 'i', value: r.int32() });
         break;
       case 'f':
-        need(4);
-        args.push({ type: 'f', value: buf.readFloatBE(at) });
-        at += 4;
-        break;
-      case 'd':
-        need(8);
-        args.push({ type: 'd', value: buf.readDoubleBE(at) });
-        at += 8;
-        break;
-      case 'h':
-        need(8);
-        args.push({ type: 'h', value: buf.readBigInt64BE(at) });
-        at += 8;
-        break;
-      case 't': // a time tag: kept as int64
-        need(8);
-        args.push({ type: 'h', value: buf.readBigUInt64BE(at) as bigint });
-        at += 8;
+        args.push({ type: 'f', value: r.float32() });
         break;
       case 's':
-      case 'S': {
-        let s: string;
-        [s, at] = readString(buf, at);
-        args.push({ type: 's', value: s });
+      case 'S':
+        args.push({ type: 's', value: r.string() });
         break;
-      }
-      case 'b': {
-        need(4);
-        const len = buf.readInt32BE(at);
-        at += 4;
-        need(len);
-        args.push({ type: 'b', value: Buffer.from(buf.subarray(at, at + len)) });
-        at = pad4(at + len);
+      case 'b':
+        args.push({ type: 'b', value: r.bytes(r.int32()) });
         break;
-      }
-      case 'r':
-      case 'c':
-      case 'm': // colour, char, MIDI: four bytes, read as an int
-        need(4);
-        args.push({ type: 'i', value: buf.readInt32BE(at) });
-        at += 4;
+      case 'h':
+      case 't':
+        args.push({ type: 'h', value: r.int64() });
+        break;
+      case 'd':
+        args.push({ type: 'd', value: r.float64() });
         break;
       case 'T':
+        args.push({ type: 'T', value: true });
+        break;
       case 'F':
+        args.push({ type: 'F', value: false });
+        break;
       case 'N':
+        args.push({ type: 'N', value: null });
+        break;
       case 'I':
-        args.push({ type: t });
+        args.push({ type: 'I', value: null });
+        break;
+      case 'c':
+      case 'r':
+      case 'm':
+        r.int32(); // char, colour and MIDI: 4 bytes the desks don't send; skipped
         break;
       default:
         throw new OscError(`Unknown OSC type tag ${t}`);
     }
   }
-  return [{ address, args }];
+  return { address, args };
 }
 
-// ---- framing -----------------------------------------------------------------------------------
+function decodeBundle(buf: Uint8Array): OscBundle {
+  const r = new Reader(buf);
+  r.string();
+  r.need(8);
+  const timetag = new DataView(buf.buffer, buf.byteOffset + r.pos, 8).getBigUint64(0);
+  r.pos += 8;
+  const elements: (OscMessage | OscBundle)[] = [];
+  while (r.pos < buf.length) {
+    const size = r.int32();
+    if (size < 0) throw new OscError('Bad OSC bundle element size');
+    r.need(size);
+    elements.push(decode(buf.subarray(r.pos, r.pos + size)));
+    r.pos += size;
+  }
+  return { timetag, elements };
+}
+
+/** Every message in a packet, bundles flattened. */
+export function messages(p: OscMessage | OscBundle): OscMessage[] {
+  return 'address' in p ? [p] : p.elements.flatMap(messages);
+}
+
+// ---- TCP framing ---------------------------------------------------------------------------------
 
 const END = 0xc0;
 const ESC = 0xdb;
 const ESC_END = 0xdc;
 const ESC_ESC = 0xdd;
 
-/** SLIP (RFC 1055) as OSC 1.1 uses it: END before and after each packet. */
-export function slipEncode(packet: Buffer): Buffer {
+/** SLIP (OSC 1.1 over a stream): END, the packet with END and ESC escaped, END. */
+export function slipEncode(packet: Uint8Array): Uint8Array {
   const out: number[] = [END];
-  for (const byte of packet) {
-    if (byte === END) out.push(ESC, ESC_END);
-    else if (byte === ESC) out.push(ESC, ESC_ESC);
-    else out.push(byte);
+  for (const b of packet) {
+    if (b === END) out.push(ESC, ESC_END);
+    else if (b === ESC) out.push(ESC, ESC_ESC);
+    else out.push(b);
   }
   out.push(END);
-  return Buffer.from(out);
+  return Uint8Array.from(out);
 }
 
-export interface Framer {
-  /** Feeds received bytes; returns the whole packets found so far. */
-  push(chunk: Buffer): Buffer[];
-  frame(packet: Buffer): Buffer;
-}
-
-export function slipFramer(maxPacket = 4 * 1024 * 1024): Framer {
-  let cur: number[] = [];
-  let esc = false;
-  return {
-    frame: slipEncode,
-    push(chunk) {
-      const out: Buffer[] = [];
-      for (const byte of chunk) {
-        if (esc) {
-          cur.push(byte === ESC_END ? END : byte === ESC_ESC ? ESC : byte);
-          esc = false;
-        } else if (byte === ESC) esc = true;
-        else if (byte === END) {
-          if (cur.length) out.push(Buffer.from(cur));
-          cur = [];
-        } else {
-          cur.push(byte);
-          if (cur.length > maxPacket) throw new OscError('OSC packet too large');
-        }
-      }
-      return out;
+/** Feeds stream chunks in, calls back with each whole SLIP packet. */
+export class SlipDecoder {
+  private cur: number[] = [];
+  private esc = false;
+  constructor(private onPacket: (p: Uint8Array) => void) {}
+  push(chunk: Uint8Array): void {
+    for (const b of chunk) {
+      if (this.esc) {
+        this.cur.push(b === ESC_END ? END : b === ESC_ESC ? ESC : b);
+        this.esc = false;
+      } else if (b === ESC) this.esc = true;
+      else if (b === END) {
+        if (this.cur.length) this.onPacket(Uint8Array.from(this.cur));
+        this.cur = [];
+      } else this.cur.push(b);
     }
-  };
+  }
 }
 
-export function lengthFramer(maxPacket = 4 * 1024 * 1024): Framer {
-  let pending: Buffer = Buffer.alloc(0);
-  return {
-    frame(packet) {
-      const len = Buffer.alloc(4);
-      len.writeInt32BE(packet.length);
-      return Buffer.concat([len, packet]);
-    },
-    push(chunk) {
-      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      const out: Buffer[] = [];
-      while (pending.length >= 4) {
-        const size = pending.readInt32BE(0);
-        if (size < 0 || size > maxPacket) throw new OscError('OSC packet too large');
-        if (pending.length < 4 + size) break;
-        out.push(Buffer.from(pending.subarray(4, 4 + size)));
-        pending = pending.subarray(4 + size);
-      }
-      return out;
+/** OSC 1.0 over a stream: a 4-byte big-endian length in front of each packet. */
+export function lengthEncode(packet: Uint8Array): Uint8Array {
+  const out = new Uint8Array(4 + packet.length);
+  new DataView(out.buffer).setInt32(0, packet.length);
+  out.set(packet, 4);
+  return out;
+}
+
+export class LengthDecoder {
+  private buf: Uint8Array = new Uint8Array(0);
+  constructor(
+    private onPacket: (p: Uint8Array) => void,
+    private max = 1 << 20
+  ) {}
+  push(chunk: Uint8Array): void {
+    this.buf = concat([this.buf, chunk]);
+    while (this.buf.length >= 4) {
+      const n = new DataView(this.buf.buffer, this.buf.byteOffset, 4).getInt32(0);
+      if (n < 0 || n > this.max) throw new OscError(`OSC packet length ${n} out of range`);
+      if (this.buf.length < 4 + n) return;
+      this.onPacket(this.buf.slice(4, 4 + n));
+      this.buf = this.buf.slice(4 + n);
     }
-  };
-}
-
-// ---- transports --------------------------------------------------------------------------------
-
-export interface OscTcpOptions {
-  host: string;
-  port: number;
-  framing?: 'slip' | 'length';
-  connectTimeoutMs?: number;
-}
-
-/**
- * One TCP connection. Events: 'open', 'message' (OscMessage), 'close' (Error | undefined), 'error'.
- * It does not reconnect by itself: the device client decides when to try again.
- */
-export class OscTcpClient extends EventEmitter {
-  private socket: Socket | null = null;
-  private framer: Framer;
-  open = false;
-
-  constructor(readonly opts: OscTcpOptions) {
-    super();
-    this.framer = opts.framing === 'length' ? lengthFramer() : slipFramer();
-  }
-
-  connect(): void {
-    if (this.socket) return;
-    this.framer = this.opts.framing === 'length' ? lengthFramer() : slipFramer();
-    const s = tcpConnect({ host: this.opts.host, port: this.opts.port });
-    this.socket = s;
-    s.setNoDelay(true);
-    s.setKeepAlive(true, 5000);
-    const timer = setTimeout(() => s.destroy(new Error('No answer')), this.opts.connectTimeoutMs ?? 5000);
-    let failure: Error | undefined;
-    s.on('connect', () => {
-      clearTimeout(timer);
-      this.open = true;
-      this.emit('open');
-    });
-    s.on('data', (chunk: Buffer) => {
-      let packets: Buffer[];
-      try {
-        packets = this.framer.push(chunk);
-      } catch (e) {
-        s.destroy(e as Error);
-        return;
-      }
-      for (const p of packets) {
-        let messages: OscMessage[];
-        try {
-          messages = decode(p);
-        } catch {
-          continue; // one bad packet is skipped, not fatal
-        }
-        for (const m of messages) this.emit('message', m);
-      }
-    });
-    s.on('error', (e) => {
-      failure = e;
-    });
-    s.on('close', () => {
-      clearTimeout(timer);
-      if (this.socket !== s) return;
-      this.socket = null;
-      this.open = false;
-      this.emit('close', failure);
-    });
-  }
-
-  send(address: string, args: OscValue[] = []): boolean {
-    if (!this.socket || !this.open) return false;
-    this.socket.write(this.framer.frame(encode(address, args)));
-    return true;
-  }
-
-  close(): void {
-    const s = this.socket;
-    this.socket = null;
-    this.open = false;
-    s?.destroy();
   }
 }
 
-/** A UDP socket that sends to one device and takes messages from anywhere ('message', msg, rinfo). */
-export class OscUdp extends EventEmitter {
-  private socket: UdpSocket | null = null;
-
-  constructor(readonly opts: { host: string; port: number; localPort?: number }) {
-    super();
-  }
-
-  async open(): Promise<void> {
-    if (this.socket) return;
-    const s = createSocket('udp4');
-    this.socket = s;
-    s.on('message', (buf, rinfo) => {
-      try {
-        for (const m of decode(buf)) this.emit('message', m, rinfo);
-      } catch {
-        /* a bad datagram is skipped */
-      }
-    });
-    s.on('error', (e) => this.emit('error', e));
-    await new Promise<void>((resolve, reject) => {
-      s.once('error', reject);
-      s.bind(this.opts.localPort ?? 0, () => {
-        s.off('error', reject);
-        resolve();
-      });
-    });
-  }
-
-  send(address: string, args: OscValue[] = []): void {
-    this.socket?.send(encode(address, args), this.opts.port, this.opts.host);
-  }
-
-  close(): void {
-    this.socket?.close();
-    this.socket = null;
-  }
+/** The first argument as a number, string or null, for the many addresses that carry one value. */
+export function first(m: OscMessage): number | string | boolean | null {
+  const a = m.args[0];
+  if (!a) return null;
+  if (a.type === 'b') return null;
+  if (a.type === 'h') return Number(a.value);
+  return a.value;
 }
