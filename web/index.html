@@ -1,0 +1,363 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root { --go: #2FA84F; --stop: #D7332D; --pause: #D9A21B; --head: #2FA84F; }
+      body { padding: 24px; }
+      section { display: flex; flex-direction: column; gap: 16px; max-width: 1600px; }
+      header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+      .device { font: 14px var(--rcs-mono); color: var(--rcs-muted); overflow-wrap: anywhere; }
+      .grow { flex: 1; }
+      p, .note { margin: 0; color: var(--rcs-muted); font-size: 15px; line-height: 1.5; }
+      .card { border: 1px solid var(--rcs-border); border-radius: 14px; background: var(--rcs-surface); padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+      .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      h2 { margin: 0; font-size: 17px; }
+      input[type=text], input[type=password], input[type=number] { min-height: 44px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-bg); color: var(--rcs-text);
+        padding: 0 12px; font: 16px var(--rcs-font); min-width: 0; box-sizing: border-box; width: 100%; }
+      input:focus { outline: 2px solid var(--rcs-accent); border-color: transparent; }
+      label.f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--rcs-muted); }
+      .toggle { display: flex; align-items: center; gap: 12px; font-size: 16px; color: var(--rcs-text); }
+
+      .transport { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; margin-bottom: 16px; }
+      .standby { flex: 1 1 280px; padding: 10px 16px; border-radius: 12px; border: 2px solid var(--head); background: color-mix(in srgb, var(--head) 12%, transparent); min-width: 0; }
+      .standby .k { font: 700 12px var(--rcs-font); letter-spacing: 0.1em; color: var(--head); }
+      .standby .v { font: 700 20px var(--rcs-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .standby .v .n { font-family: var(--rcs-mono); margin-right: 10px; }
+      .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      .act { min-height: 56px; min-width: 96px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--rcs-border); font: 800 18px var(--rcs-font); letter-spacing: 0.06em; cursor: pointer;
+        background: var(--rcs-surface); color: var(--rcs-text); }
+      .act.go { min-width: 130px; font-size: 24px; background: var(--go); color: #0E1A10; border-color: transparent; }
+      .act.stop { color: var(--stop); border-color: color-mix(in srgb, var(--stop) 60%, transparent); }
+      .act.panic { background: color-mix(in srgb, var(--stop) 85%, black); color: #fff; border-color: transparent; }
+      .act.resume { color: var(--pause); border-color: var(--pause); }
+      .act.small { min-width: 56px; font-size: 18px; }
+      .act:disabled { opacity: 0.35; cursor: default; }
+
+      .lists { display: flex; gap: 8px; flex-wrap: wrap; }
+      .lists button { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-surface); color: var(--rcs-text); font: 600 15px var(--rcs-font); cursor: pointer; }
+      .lists button[aria-pressed=true] { border-color: var(--rcs-accent); color: var(--rcs-accent); }
+      .lists .cart { font: 11px var(--rcs-mono); color: var(--rcs-muted); margin-left: 6px; }
+      .scrollx { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: left; font-size: 13px; font-weight: 600; color: var(--rcs-muted); padding: 8px; border-bottom: 1px solid var(--rcs-border); white-space: nowrap; }
+      td { padding: 8px; border-bottom: 1px solid var(--rcs-border); font-size: 15px; }
+      td.c { width: 6px; padding: 0; }
+      td.ph { width: 22px; color: var(--head); text-align: center; }
+      td.n { font-family: var(--rcs-mono); font-weight: 600; white-space: nowrap; }
+      td.nm { min-width: 180px; }
+      td.t { color: var(--rcs-muted); font-size: 13px; white-space: nowrap; }
+      td.d, td.st { font-family: var(--rcs-mono); white-space: nowrap; text-align: right; }
+      td.d { color: var(--rcs-muted); }
+      tr.cue { cursor: pointer; }
+      tr.head td { background: color-mix(in srgb, var(--head) 16%, transparent); font-weight: 700; }
+      tr.sel td { background: color-mix(in srgb, var(--rcs-accent) 14%, transparent); }
+      tr.run td.st { color: var(--go); font-weight: 700; } tr.paused td.st { color: var(--pause); font-weight: 700; }
+      tr.dis { opacity: 0.45; }
+      .flag { color: var(--rcs-warn); margin-left: 6px; } .broken { color: var(--rcs-error); margin-left: 6px; font-size: 13px; }
+      .cont { color: var(--rcs-muted); margin-left: 6px; font-size: 12px; }
+      .to { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--head); color: var(--head); background: transparent; font: 700 14px var(--rcs-font); cursor: pointer; white-space: nowrap; }
+
+      .bigs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 14px; }
+      .big { border: 1px solid var(--rcs-border); border-top: 6px solid var(--c, var(--go)); border-radius: 14px; background: var(--rcs-surface); padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+      .big .top { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+      .big .n { font: 700 18px var(--rcs-mono); }
+      .big .nm { font: 700 18px var(--rcs-font); overflow-wrap: anywhere; }
+      .big .t { font-size: 13px; color: var(--rcs-muted); margin-left: auto; }
+      .big .left { font: 700 52px var(--rcs-mono); line-height: 1.05; }
+      .big.paused .left { color: var(--pause); }
+      .big .sub { font: 14px var(--rcs-mono); color: var(--rcs-muted); }
+      .bar2 { height: 8px; border-radius: 4px; background: var(--rcs-border); overflow: hidden; }
+      .bar2 i { display: block; height: 100%; background: var(--c, var(--go)); width: 0; }
+
+      .setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px; align-items: start; }
+      .wss { display: flex; flex-direction: column; gap: 6px; }
+      .wss button { min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--rcs-border); background: var(--rcs-bg); color: var(--rcs-text); font: 600 16px var(--rcs-font); cursor: pointer; text-align: left; }
+      .wss button[aria-pressed=true] { border-color: var(--rcs-accent); color: var(--rcs-accent); }
+      dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 7px 18px; font-size: 15px; }
+      dt { color: var(--rcs-muted); } dd { margin: 0; font-family: var(--rcs-mono); overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <!-- The web view's pages. Everything shown is read from QLab; commands go out only on a button press here
+         (GO, STOP and PANIC after a confirmation), with Allow controls on. -->
+    <header>
+      <span class="device" id="device"></span>
+      <rcs-status id="status" connection="disconnected"></rcs-status>
+    </header>
+
+    <div id="offline" class="card" style="margin-bottom: 16px" hidden><p id="offlineText"></p></div>
+
+    <div class="transport" id="transport" hidden>
+      <div class="standby"><div class="k">STANDING BY</div><div class="v" id="standbyName"></div></div>
+      <div class="acts">
+        <button class="act small" id="up" aria-label="Playhead up">▲</button>
+        <button class="act small" id="down" aria-label="Playhead down">▼</button>
+        <button class="act go" id="go">GO</button>
+        <button class="act" id="pause">PAUSE</button>
+        <button class="act stop" id="stop">STOP</button>
+        <button class="act panic" id="panic">PANIC</button>
+      </div>
+    </div>
+
+    <section id="page-cues">
+      <div class="row"><div class="lists" id="lists"></div><div class="grow"></div><span class="note" id="listNote"></span></div>
+      <p id="cueNote"></p>
+      <div class="scrollx">
+        <table>
+          <thead><tr><th></th><th></th><th>#</th><th>NAME</th><th>TYPE</th><th style="text-align: right">LENGTH</th><th style="text-align: right">STATUS</th></tr></thead>
+          <tbody id="cues"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="page-running" hidden>
+      <div class="bigs" id="bigs"></div>
+    </section>
+
+    <section id="page-setup" hidden>
+      <div class="setup">
+        <div class="card">
+          <h2>QLab</h2>
+          <label class="f">Address of the QLab Mac<input type="text" id="address" placeholder="192.168.0.50" autocomplete="off" /></label>
+          <label class="f">Port<input type="number" id="port" min="1" max="65535" /></label>
+          <div class="row"><rcs-button id="saveAddr" size="small" variant="primary">Save</rcs-button><rcs-button id="reconnect" size="small">Reconnect</rcs-button></div>
+          <label class="f">OSC passcode<input type="password" id="passcode" autocomplete="new-password" /></label>
+          <div class="row"><rcs-button id="savePc" size="small" variant="primary">Save passcode</rcs-button><rcs-button id="clearPc" size="small" variant="danger">Remove</rcs-button></div>
+          <p id="pcState"></p>
+          <p>In QLab 5 the passcode and what it allows are in Workspace Settings › Network. A passcode that only allows viewing keeps the module a monitor: QLab itself refuses commands. After a wrong passcode the module waits for a new one, because QLab ignores a sender that keeps getting it wrong.</p>
+        </div>
+        <div class="card">
+          <h2>Controls</h2>
+          <label class="toggle"><rcs-toggle id="allow" label="Allow controls"></rcs-toggle>Allow controls</label>
+          <p>Off: the module only reads. On: playhead, PAUSE and RESUME act on one press; STOP on a second press; PANIC on a hold. Here and on the touchscreen GO, STOP and PANIC ask first.</p>
+          <label class="toggle"><rcs-toggle id="goKeys" label="GO on keys"></rcs-toggle>GO on keys</label>
+          <p>On: the Stream Deck GO key fires the standing-by cue on one press, with Allow controls on too. QLab’s own double-GO protection still applies.</p>
+        </div>
+        <div class="card">
+          <h2>Workspace</h2>
+          <div class="wss" id="wss"></div>
+          <dl id="info"></dl>
+        </div>
+      </div>
+    </section>
+
+    <rcs-dialog id="confirm">
+      <span id="confirmText"></span>
+      <div slot="buttons">
+        <rcs-button id="no">Cancel</rcs-button>
+        <rcs-button id="yes" variant="danger">OK</rcs-button>
+      </div>
+    </rcs-dialog>
+
+    <script type="module">
+      const $ = (id) => document.getElementById(id);
+      const PAGES = ['cues', 'running', 'setup'];
+      let page = 'cues';
+      let s = null;
+      let got = 0;
+      let cues = { listId: '', arr: [] };
+      let selected = null;
+      let onYes = null;
+
+      function el(tag, attrs = {}, text) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (v === true) e.setAttribute(k, '');
+          else if (v !== false && v != null) e.setAttribute(k, String(v));
+        }
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      const clock = (sec) => {
+        const t = Math.max(0, Math.floor(sec));
+        const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), r = String(t % 60).padStart(2, '0');
+        return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+      };
+      const dur = (d) => (d > 0 ? clock(d) + (d < 10 ? '.' + String(Math.round((d % 1) * 10)) : '') : '');
+      const elapsed = (r) => (r.paused ? r.elapsed : r.elapsed + (Date.now() - got) / 1000);
+      const left = (r) => (r.paused ? 'PAUSED' : r.duration > 0 ? '-' + clock(r.duration - elapsed(r)) : '▶ ' + clock(elapsed(r)));
+      const pct = (r) => (r.duration > 0 ? Math.min(100, (100 * elapsed(r)) / r.duration) : 0);
+      const can = () => s?.ready && s.config.allowControls && s.canControl;
+      const cart = () => (s?.cueLists.find((l) => l.id === s.listId)?.type ?? '').toLowerCase() === 'cart';
+      const label = (c) => (c ? [c.number, c.name].filter(Boolean).join('  ') : '—');
+
+      function ask(text, yes, variant, fn) {
+        $('confirmText').textContent = text;
+        $('yes').textContent = yes;
+        $('yes').setAttribute('variant', variant);
+        onYes = fn;
+        $('confirm').show();
+      }
+      $('no').onclick = () => $('confirm').close();
+      $('yes').onclick = () => { $('confirm').close(); onYes?.(); };
+
+      function drawTransport() {
+        $('transport').hidden = !s.ready || page === 'setup';
+        $('standbyName').replaceChildren();
+        if (cart()) $('standbyName').textContent = 'Cart: no playhead';
+        else if (s.standby) $('standbyName').append(el('span', { class: 'n' }, s.standby.number), s.standby.name);
+        else $('standbyName').textContent = '—';
+        const ok = can();
+        $('go').disabled = !ok || !s.standby || cart();
+        $('up').disabled = $('down').disabled = !ok || cart();
+        const playing = s.running.some((r) => !r.paused);
+        const paused = !playing && s.running.some((r) => r.paused);
+        $('pause').textContent = paused ? 'RESUME' : 'PAUSE';
+        $('pause').classList.toggle('resume', paused);
+        $('pause').disabled = !ok || !s.running.length;
+        $('stop').disabled = $('panic').disabled = !ok;
+      }
+
+      function drawCues() {
+        $('lists').replaceChildren(
+          ...s.cueLists.map((l) => {
+            const b = el('button', { 'aria-pressed': String(l.id === s.listId) }, l.name);
+            if (l.type.toLowerCase() === 'cart') b.append(el('span', { class: 'cart' }, 'CART'));
+            b.onclick = () => rcs.send({ type: 'list', id: l.id });
+            return b;
+          })
+        );
+        $('listNote').textContent = s.loading ? 'reading cues…' : `${s.cueCount} cue${s.cueCount === 1 ? '' : 's'}${s.truncated ? ' (the first ' + s.cueCount + ')' : ''}`;
+        $('cueNote').textContent = !s.config.allowControls ? 'Controls are off: turn on Allow controls in Setup to GO or move the playhead.' : !s.canControl ? 'The passcode only allows viewing.' : cart() ? 'A cart has no playhead.' : 'Tap a cue, then Standby to put it next.';
+        const list = cues.listId === s.listId ? cues.arr.filter(Boolean) : [];
+        const runningById = new Map(s.running.map((r) => [r.id, r]));
+        const ok = can() && !cart();
+        $('cues').replaceChildren(
+          ...list.map(([id, number, name, type, color, d, depth, flags]) => {
+            const r = runningById.get(id);
+            const cls = ['cue'];
+            if (id === s.playhead) cls.push('head');
+            if (id === selected) cls.push('sel');
+            if (r) cls.push(r.paused ? 'paused' : 'run');
+            if (flags & 1) cls.push('dis');
+            const tr = el('tr', { class: cls.join(' ') });
+            const nm = el('td', { class: 'nm', style: depth ? `padding-left:${8 + depth * 22}px` : '' }, name);
+            if (flags & 2) nm.append(el('span', { class: 'flag' }, '⚑'));
+            if (flags & 4) nm.append(el('span', { class: 'broken' }, '✕ broken'));
+            if (flags & 8) nm.append(el('span', { class: 'cont' }, '↓ continue'));
+            if (flags & 16) nm.append(el('span', { class: 'cont' }, '↓ follow'));
+            const st = el('td', { class: 'st' });
+            if (r) st.append(el('span', { 'data-run': id }, left(r)));
+            else if (id === selected && ok && id !== s.playhead && depth === 0) {
+              const b = el('button', { class: 'to' }, 'Standby ▸');
+              b.onclick = (e) => { e.stopPropagation(); selected = null; rcs.send({ type: 'playhead', id }); };
+              st.append(b);
+            }
+            tr.append(el('td', { class: 'c', style: color ? `background:${color}` : '' }), el('td', { class: 'ph' }, id === s.playhead ? '▶' : ''), el('td', { class: 'n' }, number), nm, el('td', { class: 't' }, type), el('td', { class: 'd' }, dur(d)), st);
+            tr.onclick = () => { selected = selected === id ? null : id; drawCues(); };
+            return tr;
+          })
+        );
+        if (!list.length) $('cues').append(el('tr', {}, s.loading ? 'Reading cues…' : 'This cue list is empty.'));
+      }
+
+      function drawRunning() {
+        $('bigs').replaceChildren(
+          ...s.running.map((r) => {
+            const box = el('div', { class: 'big' + (r.paused ? ' paused' : ''), style: r.color ? `--c:${r.color}` : '' });
+            const top = el('div', { class: 'top' });
+            top.append(el('span', { class: 'n' }, r.number), el('span', { class: 'nm' }, r.name), el('span', { class: 't' }, r.type));
+            const bar = el('div', { class: 'bar2' });
+            bar.append(el('i', { 'data-pct': r.id, style: `width:${pct(r)}%` }));
+            box.append(top, el('span', { class: 'left', 'data-run': r.id }, left(r)), bar, el('span', { class: 'sub' }, r.duration > 0 ? `${clock(r.duration)} long` : 'no set length'));
+            return box;
+          })
+        );
+        if (!s.running.length) $('bigs').append(el('p', {}, 'Nothing is running.'));
+      }
+
+      function drawSetup() {
+        if (document.activeElement !== $('address')) $('address').value = s.config.address;
+        if (document.activeElement !== $('port')) $('port').value = String(s.config.port);
+        $('allow').checked = s.config.allowControls;
+        $('goKeys').checked = s.config.goOnKeys;
+        $('pcState').textContent = s.blocked === 'badpass' ? 'QLab refused the saved passcode. Save the right one.' : s.blocked === 'needpass' ? 'This workspace needs its passcode.' : s.passcodeSet ? 'A passcode is saved.' : 'No passcode saved.';
+        $('clearPc').hidden = !s.passcodeSet;
+        const wss = s.workspaces.length ? s.workspaces : s.config.workspaceName ? [{ id: s.config.workspaceId, name: s.config.workspaceName }] : [];
+        $('wss').replaceChildren(
+          ...wss.map((w) => {
+            const b = el('button', { 'aria-pressed': String(w.id === (s.workspace?.id ?? s.config.workspaceId)) }, w.name);
+            b.onclick = () => rcs.send({ type: 'workspace', id: w.id, name: w.name });
+            return b;
+          })
+        );
+        if (!wss.length) $('wss').append(el('p', {}, 'The workspaces open in QLab show here once it answers.'));
+        const p = s.permissions;
+        const info = [
+          ['Status', s.ready ? 'Connected' : s.statusText || s.connection],
+          ['QLab', s.version || '—'],
+          ['Passcode allows', p ? ['view', 'edit', 'control'].filter((k) => p[k]).join(', ') || '—' : '—'],
+          ['Cue lists', s.ready ? s.cueLists.map((l) => l.name).join(', ') || '—' : '—']
+        ];
+        $('info').replaceChildren(...info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+      }
+
+      function draw() {
+        if (!s) return;
+        for (const id of PAGES) $('page-' + id).hidden = id !== page;
+        $('status').setAttribute('connection', s.connection);
+        $('status').textContent = s.ready ? (s.canControl ? 'Connected' : 'Connected, view only') : '';
+        $('device').textContent = s.ready ? `${s.workspace?.name ?? ''} · QLab ${s.version} · ${s.config.address}` : s.config.address;
+        const showOffline = !s.ready && page !== 'setup';
+        $('offline').hidden = !showOffline;
+        $('offlineText').textContent = s.config.address ? s.statusText || 'Connecting…' : 'No QLab Mac set. Add its address on the Setup page.';
+        drawTransport();
+        if (showOffline) {
+          for (const id of PAGES) if (id !== 'setup') $('page-' + id).hidden = true;
+          return;
+        }
+        if (page === 'cues') drawCues();
+        if (page === 'running') drawRunning();
+        if (page === 'setup') drawSetup();
+      }
+
+      function show(p) {
+        page = PAGES.includes(p) ? p : 'cues';
+        draw();
+      }
+
+      setInterval(() => {
+        if (!s) return;
+        const byId = new Map(s.running.map((r) => [r.id, r]));
+        for (const n of document.querySelectorAll('[data-run]')) { const r = byId.get(n.dataset.run); if (r) n.textContent = left(r); }
+        for (const n of document.querySelectorAll('[data-pct]')) { const r = byId.get(n.dataset.pct); if (r) n.style.width = pct(r) + '%'; }
+      }, 200);
+
+      $('go').onclick = () => ask(`GO ${s.standby ? label(s.standby) : 'the standing-by cue'}?`, 'GO', 'primary', () => rcs.send({ type: 'go' }));
+      $('stop').onclick = () => ask('Stop every running cue now?', 'STOP', 'danger', () => rcs.send({ type: 'stop' }));
+      $('panic').onclick = () => ask('Panic: fade out every cue, then stop?', 'PANIC', 'danger', () => rcs.send({ type: 'panic' }));
+      $('pause').onclick = () => rcs.send({ type: $('pause').textContent === 'RESUME' ? 'resume' : 'pause' });
+      $('up').onclick = () => rcs.send({ type: 'playhead', dir: 'previous' });
+      $('down').onclick = () => rcs.send({ type: 'playhead', dir: 'next' });
+      $('saveAddr').onclick = () => rcs.send({ type: 'config', config: { address: $('address').value.trim(), port: Number($('port').value) } });
+      $('reconnect').onclick = () => rcs.send({ type: 'reconnect' });
+      $('allow').addEventListener('change', (e) => rcs.send({ type: 'config', config: { allowControls: e.detail } }));
+      $('goKeys').addEventListener('change', (e) => rcs.send({ type: 'config', config: { goOnKeys: e.detail } }));
+      $('savePc').onclick = () => {
+        if (!$('passcode').value) return;
+        rcs.send({ type: 'passcode', passcode: $('passcode').value });
+        $('passcode').value = '';
+      };
+      $('clearPc').onclick = () => ask('Remove the saved passcode?', 'Remove', 'danger', () => rcs.send({ type: 'passcode', passcode: '' }));
+
+      const info = await rcs.ready();
+      rcs.on('page', show);
+      rcs.on('message', (m) => {
+        if (m?.type === 'cues') {
+          if (m.listId !== cues.listId) cues = { listId: m.listId, arr: [] };
+          cues.arr.length = m.total;
+          m.cues.forEach((t, i) => (cues.arr[m.offset + i] = t));
+          if (s?.ready && page === 'cues') drawCues();
+          return;
+        }
+        if (m?.type !== 'snapshot') return;
+        s = m;
+        got = Date.now();
+        draw();
+      });
+      show(info.page);
+      rcs.send({ type: 'hello' });
+    </script>
+  </body>
+</html>
